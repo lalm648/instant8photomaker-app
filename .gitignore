@@ -1,1 +1,53 @@
+# Environment and secrets
 .env
+.env.*
+!.env.example
+
+# Python virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python cache and test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Flask/runtime files
+instance/
+*.log
+*.pid
+
+# Build and packaging output
+build/
+dist/
+*.egg-info/
+*.egg
+
+# Local databases and generated files
+*.sqlite
+*.sqlite3
+*.db
+*.pdf
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor and IDE files
+.idea/
+.vscode/*
+!.vscode/settings.json
+
+# Node/frontend dependency output if added later
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

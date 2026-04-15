@@ -4,18 +4,31 @@ from io import BytesIO
 from dotenv import load_dotenv
 import requests
 import cloudinary
+import cloudinary.exceptions
 import cloudinary.uploader
 import cloudinary.utils
 import os
 
 app = Flask(__name__)
 
+load_dotenv()
+
 REMOVE_BG_API_KEY = os.getenv("REMOVE_BG_API_KEY")
+CLOUDINARY_CLOUD_NAME = os.getenv("CLOUDINARY_CLOUD_NAME")
+CLOUDINARY_API_KEY = os.getenv("CLOUDINARY_API_KEY")
+CLOUDINARY_API_SECRET = os.getenv("CLOUDINARY_API_SECRET")
+
+REQUIRED_CONFIG = {
+    "REMOVE_BG_API_KEY": REMOVE_BG_API_KEY,
+    "CLOUDINARY_CLOUD_NAME": CLOUDINARY_CLOUD_NAME,
+    "CLOUDINARY_API_KEY": CLOUDINARY_API_KEY,
+    "CLOUDINARY_API_SECRET": CLOUDINARY_API_SECRET,
+}
 
 cloudinary.config(
-    cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
-    api_key=os.getenv("CLOUDINARY_API_KEY"),
-    api_secret=os.getenv("CLOUDINARY_API_SECRET"),
+    cloud_name=CLOUDINARY_CLOUD_NAME,
+    api_key=CLOUDINARY_API_KEY,
+    api_secret=CLOUDINARY_API_SECRET,
 )
 
 
@@ -27,12 +40,16 @@ def index():
 def process_single_image(input_image_bytes):
     """Remove background, enhance, and return a ready-to-paste passport PIL image."""
     # Step 1: Background removal
-    response = requests.post(
-        "https://api.remove.bg/v1.0/removebg",
-        files={"image_file": input_image_bytes},
-        data={"size": "auto"},
-        headers={"X-Api-Key": REMOVE_BG_API_KEY},
-    )
+    try:
+        response = requests.post(
+            "https://api.remove.bg/v1.0/removebg",
+            files={"image_file": input_image_bytes},
+            data={"size": "auto"},
+            headers={"X-Api-Key": REMOVE_BG_API_KEY},
+            timeout=60,
+        )
+    except requests.RequestException as exc:
+        raise ValueError("remove_bg_network_error") from exc
 
     if response.status_code != 200:
         try:
@@ -60,7 +77,12 @@ def process_single_image(input_image_bytes):
     buffer = BytesIO()
     processed_img.save(buffer, format="PNG")
     buffer.seek(0)
-    upload_result = cloudinary.uploader.upload(buffer, resource_type="image")
+    try:
+        upload_result = cloudinary.uploader.upload(buffer, resource_type="image")
+    except cloudinary.exceptions.AuthorizationRequired as exc:
+        raise ValueError("cloudinary_auth_failed") from exc
+    except cloudinary.exceptions.Error as exc:
+        raise ValueError("cloudinary_upload_failed") from exc
     image_url = upload_result.get("secure_url")
     public_id = upload_result.get("public_id")
 
@@ -77,7 +99,13 @@ def process_single_image(input_image_bytes):
         ],
     )[0]
 
-    enhanced_img_data = requests.get(enhanced_url).content
+    try:
+        enhanced_response = requests.get(enhanced_url, timeout=60)
+        enhanced_response.raise_for_status()
+    except requests.RequestException as exc:
+        raise ValueError("cloudinary_enhance_failed") from exc
+
+    enhanced_img_data = enhanced_response.content
     img = Image.open(BytesIO(enhanced_img_data))
 
     if img.mode in ("RGBA", "LA"):
@@ -126,6 +154,14 @@ def process():
     if not images_data:
         return "No image uploaded", 400
 
+    missing_config = [name for name, value in REQUIRED_CONFIG.items() if not value]
+    if missing_config:
+        return {
+            "error": "missing_config",
+            "missing": missing_config,
+            "message": "Add the missing values to a .env file in the project root.",
+        }, 500
+
     print(f"DEBUG: Processing {len(images_data)} image(s)")
 
     # Process all images
@@ -143,6 +179,12 @@ def process():
                 return {"error": "face_detection_failed"}, 410
             elif "429" in err_str or "quota" in err_str.lower():
                 return {"error": "quota_exceeded"}, 429
+            elif err_str == "remove_bg_network_error":
+                return {"error": "remove_bg_network_error"}, 502
+            elif err_str == "cloudinary_auth_failed":
+                return {"error": "cloudinary_auth_failed"}, 502
+            elif err_str in {"cloudinary_upload_failed", "cloudinary_enhance_failed"}:
+                return {"error": err_str}, 502
             else:
                 print(err_str)
                 return {"error": err_str}, 500

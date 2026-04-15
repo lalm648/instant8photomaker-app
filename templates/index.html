@@ -397,7 +397,36 @@
         .then(async response => {
           if (response.status === 429) { showNotification("Server Daily Quota Exceeded. Please try again later."); return null; }
           if (response.status === 410) { showNotification("Cannot Detect Face/Background in one of the images."); return null; }
-          if (response.status === 500) { showNotification("Internal Error, try again later."); return null; }
+          if (response.status === 502) {
+            let errorData = null;
+            try {
+              errorData = await response.json();
+            } catch (err) {
+              console.error(err);
+            }
+            if (errorData && errorData.error === 'cloudinary_auth_failed') {
+              showNotification("Cloudinary API secret is incorrect. Check .env.");
+            } else if (errorData && errorData.error === 'remove_bg_network_error') {
+              showNotification("Cannot reach remove.bg. Check server internet connection.");
+            } else {
+              showNotification("External image service failed. Check API setup.");
+            }
+            return null;
+          }
+          if (response.status === 500) {
+            let errorData = null;
+            try {
+              errorData = await response.json();
+            } catch (err) {
+              console.error(err);
+            }
+            if (errorData && errorData.error === 'missing_config') {
+              showNotification("Server setup missing API keys. Add them to .env.");
+            } else {
+              showNotification("Internal Error, try again later.");
+            }
+            return null;
+          }
           if (!response.ok) throw new Error("Processing failed.");
           return response.blob();
         })
